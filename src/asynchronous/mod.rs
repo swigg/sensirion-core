@@ -79,7 +79,9 @@ where
         async move {
             let address = self.address();
             write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
-            self.delay().delay_us(wait_micros(command.execution_time())).await;
+            self.delay()
+                .delay_us(wait_micros(command.execution_time()))
+                .await;
 
             sensirion_i2c::i2c_async::read_words_with_crc(self.i2c(), address, buffer)
                 .await
@@ -135,7 +137,9 @@ where
         async move {
             let address = self.address();
             write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
-            self.delay().delay_us(wait_micros(command.execution_time())).await;
+            self.delay()
+                .delay_us(wait_micros(command.execution_time()))
+                .await;
             Ok(())
         }
     }
