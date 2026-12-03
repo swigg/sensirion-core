@@ -17,6 +17,21 @@ pub mod asynchronous;
 mod error;
 pub use error::Error;
 
+/// A command understood by a Sensirion sensor.
+///
+/// Implement this for a driver's command type (usually a `Copy` enum). The
+/// traits send [`code`](Self::code) and then wait for
+/// [`execution_time`](Self::execution_time) before reading the response or
+/// returning, so the sensor is ready for the next transaction.
+pub trait SensirionCommand: Copy + core::fmt::Debug {
+    /// The 16-bit command code sent on the bus.
+    fn code(&self) -> u16;
+
+    /// How long the sensor needs to execute the command before the response
+    /// can be read or another command sent.
+    fn execution_time(&self) -> Duration;
+}
+
 /// Maximum number of 16-bit arguments that can accompany a single command.
 ///
 /// Each argument is sent as two bytes plus a CRC byte, so the stack buffer

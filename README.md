@@ -18,12 +18,12 @@ This crate provides two traits that can be implemented:
 - For blocking functionality, implement `sensirion_core::blocking::SensirionI2c<I2C, D>`.
 - For asynchronous functionality, implement `sensirion_core::asynchronous::SensirionI2c<I2C, D>` (feature `embedded-hal-async`).
 
-Both traits only require getters for three fields. Commands are any `Copy` type that converts into its 16-bit command code and its execution time; the trait waits for that time after every command before returning.
+Both traits only require getters for three fields. Commands implement `SensirionCommand`, which gives the 16-bit command code and the execution time; the trait waits for that time after every command before returning.
 
 ```rust,no_run
 use core::time::Duration;
 use embedded_hal::i2c::SevenBitAddress;
-use sensirion_core::{blocking::SensirionI2c, Error};
+use sensirion_core::{blocking::SensirionI2c, Error, SensirionCommand};
 
 pub struct MyDevice<I2C, D> {
     i2c: I2C,
@@ -40,7 +40,7 @@ where
         &mut self.i2c
     }
 
-    fn address(&mut self) -> SevenBitAddress {
+    fn address(&self) -> SevenBitAddress {
         self.address
     }
 
@@ -54,17 +54,15 @@ enum Command {
     ReadSerialNumber,
 }
 
-impl From<Command> for u16 {
-    fn from(command: Command) -> Self {
-        match command {
+impl SensirionCommand for Command {
+    fn code(&self) -> u16 {
+        match self {
             Command::ReadSerialNumber => 0x3682,
         }
     }
-}
 
-impl From<Command> for Duration {
-    fn from(command: Command) -> Self {
-        match command {
+    fn execution_time(&self) -> Duration {
+        match self {
             Command::ReadSerialNumber => Duration::from_millis(1),
         }
     }

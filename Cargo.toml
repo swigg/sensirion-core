@@ -1,6 +1,6 @@
 [package]
 name = "sensirion-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.81"
 authors = ["Dustin Sweigart <dustin@swigg.net>"]
@@ -10,7 +10,7 @@ repository = "https://github.com/swigg/sensirion-core"
 keywords = ["sensirion", "sensor", "i2c", "embedded-hal", "no-std"]
 categories = ["embedded", "hardware-support", "no-std"]
 readme = "README.md"
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE.txt"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/CHANGELOG.md", "/LICENSE.txt"]
 publish = false
 
 [dependencies]

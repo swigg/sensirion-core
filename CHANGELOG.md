@@ -1,0 +1,37 @@
+# Changelog
+
+## 0.2.0
+
+### Breaking
+
+- Commands now implement the new `SensirionCommand` trait instead of the
+  `Copy + Into<Duration> + Into<u16> + Debug` bound. Migrate an existing
+  command type by replacing its two `From` impls:
+
+  ```rust,ignore
+  // before
+  impl From<Command> for u16 { fn from(c: Command) -> u16 { /* code */ } }
+  impl From<Command> for Duration { fn from(c: Command) -> Duration { /* time */ } }
+
+  // after
+  impl SensirionCommand for Command {
+      fn code(&self) -> u16 { /* code */ }
+      fn execution_time(&self) -> Duration { /* time */ }
+  }
+  ```
+
+- `SensirionI2c::address` takes `&self` instead of `&mut self`. Update the
+  signature in each implementation; the body is unchanged.
+
+## 0.1.0
+
+First tagged release.
+
+- No heap allocation: commands and arguments are encoded into a fixed stack
+  buffer (`MAX_ARGS` = 8), and the `log` feature formats without `alloc`.
+- `write_command`/`write_command_with_args` wait for the command's execution
+  time, like the read path.
+- Waits longer than ~4.29 s no longer overflow.
+- `Error` implements `Display` and `core::error::Error`, derives
+  `Clone`/`Copy`/`PartialEq`/`Eq`, and is `#[non_exhaustive]`; new
+  `Error::TooManyArguments`.

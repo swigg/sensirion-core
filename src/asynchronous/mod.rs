@@ -1,7 +1,6 @@
-use core::{fmt::Debug, time::Duration};
 use embedded_hal_async::i2c::SevenBitAddress;
 
-use crate::{encode_command, wait_micros, Error, MAX_WRITE_LEN};
+use crate::{encode_command, wait_micros, Error, SensirionCommand, MAX_WRITE_LEN};
 
 /// Defines an asynchronous interface for communication with Sensirion I2C sensors.
 ///
@@ -10,10 +9,9 @@ use crate::{encode_command, wait_micros, Error, MAX_WRITE_LEN};
 /// way to read from and write to these sensors, handling low-level communication details
 /// and error management.
 ///
-/// Commands are any `Copy` type that converts into the 16-bit command code
-/// (`Into<u16>`) and into the time the sensor needs to execute it
-/// (`Into<Duration>`). Every method waits for that duration after sending the
-/// command, so the sensor is ready for the next transaction when it returns.
+/// Commands implement [`SensirionCommand`]. Every method waits for the
+/// command's execution time after sending it, so the sensor is ready for the
+/// next transaction when it returns.
 pub trait SensirionI2c<I2C, D>
 where
     I2C: embedded_hal_async::i2c::I2c,
@@ -29,7 +27,7 @@ where
     ///
     /// This method returns the unique address used to communicate
     /// with the Sensirion sensor on the I2C bus.
-    fn address(&mut self) -> SevenBitAddress;
+    fn address(&self) -> SevenBitAddress;
 
     /// Returns a mutable reference to the delay implementation.
     ///
@@ -50,7 +48,7 @@ where
     /// # Returns
     ///
     /// A result containing the filled buffer or an error.
-    fn read_command<'a, T: Copy + Into<Duration> + Into<u16> + Debug + 'a>(
+    fn read_command<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
         buffer: &'a mut [u8],
@@ -72,7 +70,7 @@ where
     /// # Returns
     ///
     /// A result containing the filled buffer or an error.
-    fn read_command_with_args<'a, T: Copy + Into<Duration> + Into<u16> + Debug + 'a>(
+    fn read_command_with_args<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
         args: Option<&'a [u16]>,
@@ -81,7 +79,7 @@ where
         async move {
             let address = self.address();
             write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
-            self.delay().delay_us(wait_micros(command.into())).await;
+            self.delay().delay_us(wait_micros(command.execution_time())).await;
 
             sensirion_i2c::i2c_async::read_words_with_crc(self.i2c(), address, buffer)
                 .await
@@ -110,7 +108,7 @@ where
     /// # Returns
     ///
     /// A result indicating success or an error if the write operation failed.
-    fn write_command<'a, T: Copy + Into<Duration> + Into<u16> + Debug + 'a>(
+    fn write_command<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
     ) -> impl core::future::Future<Output = Result<(), Error<I2C::Error>>> + 'a {
@@ -129,7 +127,7 @@ where
     /// # Returns
     ///
     /// A result indicating success or an error if the write operation failed.
-    fn write_command_with_args<'a, T: Copy + Into<Duration> + Into<u16> + Debug + 'a>(
+    fn write_command_with_args<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
         args: Option<&'a [u16]>,
@@ -137,7 +135,7 @@ where
         async move {
             let address = self.address();
             write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
-            self.delay().delay_us(wait_micros(command.into())).await;
+            self.delay().delay_us(wait_micros(command.execution_time())).await;
             Ok(())
         }
     }
@@ -152,10 +150,10 @@ async fn write_raw<I2C, T>(
 ) -> Result<(), Error<I2C::Error>>
 where
     I2C: embedded_hal_async::i2c::I2c,
-    T: Copy + Into<u16> + Debug,
+    T: SensirionCommand,
 {
     let mut buffer = [0u8; MAX_WRITE_LEN];
-    let len = encode_command(command.into(), args, &mut buffer).ok_or(Error::TooManyArguments)?;
+    let len = encode_command(command.code(), args, &mut buffer).ok_or(Error::TooManyArguments)?;
 
     #[cfg(feature = "log")]
     log::trace!(
@@ -174,6 +172,7 @@ mod tests {
     use crate::MAX_ARGS;
     use assert_matches::assert_matches;
     use core::ops::AsyncFnOnce;
+    use core::time::Duration;
     use embedded_hal_async::i2c::{ErrorKind, NoAcknowledgeSource};
     use embedded_hal_mock::eh1::{
         delay::{CheckedDelay, Transaction as DelayTransaction},
@@ -198,7 +197,7 @@ mod tests {
             &mut self.i2c
         }
 
-        fn address(&mut self) -> SevenBitAddress {
+        fn address(&self) -> SevenBitAddress {
             self.address
         }
 
@@ -215,18 +214,16 @@ mod tests {
         Long,
     }
 
-    impl From<Command> for u16 {
-        fn from(value: Command) -> Self {
-            match value {
+    impl SensirionCommand for Command {
+        fn code(&self) -> u16 {
+            match self {
                 Command::Short => 0x3615,
                 Command::Long => 0x3639,
             }
         }
-    }
 
-    impl From<Command> for Duration {
-        fn from(value: Command) -> Self {
-            match value {
+        fn execution_time(&self) -> Duration {
+            match self {
                 Command::Short => Duration::from_millis(1),
                 Command::Long => Duration::from_secs(10),
             }
@@ -259,7 +256,7 @@ mod tests {
     }
 
     fn command_bytes(command: Command, args: &[u16]) -> Vec<u8> {
-        let mut bytes = u16::from(command).to_be_bytes().to_vec();
+        let mut bytes = command.code().to_be_bytes().to_vec();
         args.iter().for_each(|&arg| bytes.extend(word(arg)));
         bytes
     }
