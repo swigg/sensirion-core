@@ -1,15 +1,19 @@
-use bytes::{BufMut, BytesMut};
 use core::{fmt::Debug, time::Duration};
 use embedded_hal::i2c::SevenBitAddress;
 
-use crate::Error;
+use crate::{encode_command, wait_micros, Error, MAX_WRITE_LEN};
 
-/// Defines an blocking interface for communication with Sensirion I2C sensors.
+/// Defines a blocking interface for communication with Sensirion I2C sensors.
 ///
 /// This trait encapsulates the necessary methods for interacting with Sensirion
 /// sensors over an I2C bus using blocking operations. It provides a standardized
 /// way to read from and write to these sensors, handling low-level communication details
 /// and error management.
+///
+/// Commands are any `Copy` type that converts into the 16-bit command code
+/// (`Into<u16>`) and into the time the sensor needs to execute it
+/// (`Into<Duration>`). Every method waits for that duration after sending the
+/// command, so the sensor is ready for the next transaction when it returns.
 pub trait SensirionI2c<I2C, D>
 where
     I2C: embedded_hal::i2c::I2c,
@@ -35,16 +39,17 @@ where
 
     /// Reads data from the sensor using a specified command.
     ///
-    /// This method sends a command to the sensor and reads the response into the provided buffer.
+    /// Sends the command, waits for its execution time, then reads the
+    /// response into `buffer` and validates every word's CRC.
     ///
     /// # Arguments
     ///
     /// * `command` - The command to send to the sensor.
-    /// * `buffer` - A mutable slice to store the response from the sensor.
+    /// * `buffer` - Receives the response, including CRC bytes (a multiple of 3 bytes).
     ///
     /// # Returns
     ///
-    /// A result containing a mutable slice with the read data or an error.
+    /// A result containing the filled buffer or an error.
     fn read_command<'a, T: Copy + Into<Duration> + Into<u16> + Debug>(
         &mut self,
         command: T,
@@ -55,61 +60,37 @@ where
 
     /// Reads data from the sensor using a specified command and optional arguments.
     ///
-    /// This method sends a command with optional arguments to the sensor and reads the response into the provided buffer.
+    /// Sends the command and arguments, waits for the command's execution
+    /// time, then reads the response into `buffer` and validates every word's CRC.
     ///
     /// # Arguments
     ///
     /// * `command` - The command to send to the sensor.
-    /// * `args` - Optional arguments to send with the command.
-    /// * `buffer` - A mutable slice to store the response from the sensor.
+    /// * `args` - Optional arguments to send with the command (at most [`MAX_ARGS`](crate::MAX_ARGS)).
+    /// * `buffer` - Receives the response, including CRC bytes (a multiple of 3 bytes).
     ///
     /// # Returns
     ///
-    /// A result containing a mutable slice with the read data or an error.
+    /// A result containing the filled buffer or an error.
     fn read_command_with_args<'a, T: Copy + Into<Duration> + Into<u16> + Debug>(
         &mut self,
         command: T,
         args: Option<&[u16]>,
         buffer: &'a mut [u8],
     ) -> Result<&'a mut [u8], Error<I2C::Error>> {
-        self.write_command_with_args(command, args)?;
         let address = self.address();
+        write_raw(self.i2c(), address, command, args.unwrap_or(&[]))?;
+        self.delay().delay_us(wait_micros(command.into()));
 
-        let delay_duration: Duration = command.into();
-        #[cfg(feature = "log")]
-        log::trace!(
-            "Waiting {:?} after sending {{address: {:#x?}, command: {:?}[{}]}}",
-            &delay_duration,
-            self.address(),
-            command,
-            Into::<u16>::into(command)
-                .to_be_bytes()
-                .iter()
-                .map(|b| alloc::format!("{:#x?}", b))
-                .collect::<alloc::vec::Vec<_>>()
-                .join(", "),
-        );
-        self.delay().delay_ns(delay_duration.as_nanos() as u32);
-
-        sensirion_i2c::i2c::read_words_with_crc(&mut self.i2c(), address, buffer)
+        sensirion_i2c::i2c::read_words_with_crc(self.i2c(), address, buffer)
             .map_err(Error::from)?;
 
         #[cfg(feature = "log")]
         log::trace!(
-            "Read from bus {{address: {:#x?}, command: {:?}[{}], response: [{}]}}",
-            self.address(),
+            "Read from bus {{address: {:#04x}, command: {:?}, response: {:02x?}}}",
+            address,
             command,
-            Into::<u16>::into(command)
-                .to_be_bytes()
-                .iter()
-                .map(|b| alloc::format!("{:#x?}", b))
-                .collect::<alloc::vec::Vec<_>>()
-                .join(", "),
-            &buffer[..]
-                .iter()
-                .map(|b| alloc::format!("{:#x?}", b))
-                .collect::<alloc::vec::Vec<_>>()
-                .join(", "),
+            &buffer[..],
         );
 
         Ok(buffer)
@@ -117,7 +98,7 @@ where
 
     /// Writes a command to the sensor.
     ///
-    /// This method sends a command to the sensor without any additional arguments.
+    /// Sends the command, then waits for its execution time.
     ///
     /// # Arguments
     ///
@@ -130,34 +111,17 @@ where
         &mut self,
         command: T,
     ) -> Result<(), Error<I2C::Error>> {
-        let command_code: u16 = command.into();
-        let address = self.address();
-
-        #[cfg(feature = "log")]
-        log::trace!(
-            "Writing to bus {{address: {:#x?}, command: {:?}[{}]}}",
-            self.address(),
-            command,
-            command_code
-                .to_be_bytes()
-                .iter()
-                .map(|b| alloc::format!("{:#x?}", b))
-                .collect::<alloc::vec::Vec<_>>()
-                .join(", "),
-        );
-        sensirion_i2c::i2c::write_command_u16(&mut self.i2c(), address, command_code)
-            .map_err(sensirion_i2c::i2c::Error::<I2C>::I2cWrite)?;
-        Ok(())
+        self.write_command_with_args(command, None)
     }
 
     /// Writes a command with optional arguments to the sensor.
     ///
-    /// This method sends a command along with optional arguments to the sensor.
+    /// Sends the command and arguments, then waits for the command's execution time.
     ///
     /// # Arguments
     ///
     /// * `command` - The command to send to the sensor.
-    /// * `args` - Optional arguments to send with the command.
+    /// * `args` - Optional arguments to send with the command (at most [`MAX_ARGS`](crate::MAX_ARGS)).
     ///
     /// # Returns
     ///
@@ -167,77 +131,53 @@ where
         command: T,
         args: Option<&[u16]>,
     ) -> Result<(), Error<I2C::Error>> {
-        let mut buffer = BytesMut::with_capacity(8);
         let address = self.address();
-
-        buffer.put_u16(command.into());
-        if let Some(args) = args {
-            args.iter().for_each(|arg| {
-                buffer.put_u16(*arg);
-                buffer.put_u8(sensirion_i2c::crc8::calculate(&(*arg).to_be_bytes()[..]))
-            });
-
-            #[cfg(feature = "log")]
-            log::trace!(
-                "Writing to bus {{address: {:#x?}, command: {:?}[{}], args: [{}]}}",
-                self.address(),
-                command,
-                Into::<u16>::into(command)
-                    .to_be_bytes()
-                    .iter()
-                    .map(|b| alloc::format!("{:#x?}", b))
-                    .collect::<alloc::vec::Vec<_>>()
-                    .join(", "),
-                &buffer[2..]
-                    .iter()
-                    .map(|b| alloc::format!("{:#x?}", b))
-                    .collect::<alloc::vec::Vec<_>>()
-                    .join(", "),
-            );
-        } else {
-            #[cfg(feature = "log")]
-            log::trace!(
-                "Writing to bus {{address: {:#x?}, command: {:?}[{}]}}",
-                self.address(),
-                command,
-                Into::<u16>::into(command)
-                    .to_be_bytes()
-                    .iter()
-                    .map(|b| alloc::format!("{:#x?}", b))
-                    .collect::<alloc::vec::Vec<_>>()
-                    .join(", "),
-            );
-        }
-
-        self.i2c()
-            .write(address, &buffer[..])
-            .map_err(sensirion_i2c::i2c::Error::<I2C>::I2cWrite)?;
-
+        write_raw(self.i2c(), address, command, args.unwrap_or(&[]))?;
+        self.delay().delay_us(wait_micros(command.into()));
         Ok(())
     }
 }
 
+/// Encodes and writes a command and its arguments without waiting afterwards.
+fn write_raw<I2C, T>(
+    i2c: &mut I2C,
+    address: SevenBitAddress,
+    command: T,
+    args: &[u16],
+) -> Result<(), Error<I2C::Error>>
+where
+    I2C: embedded_hal::i2c::I2c,
+    T: Copy + Into<u16> + Debug,
+{
+    let mut buffer = [0u8; MAX_WRITE_LEN];
+    let len = encode_command(command.into(), args, &mut buffer).ok_or(Error::TooManyArguments)?;
+
+    #[cfg(feature = "log")]
+    log::trace!(
+        "Writing to bus {{address: {:#04x}, command: {:?}, bytes: {:02x?}}}",
+        address,
+        command,
+        &buffer[..len],
+    );
+
+    i2c.write(address, &buffer[..len]).map_err(Error::I2c)
+}
+
 #[cfg(test)]
 mod tests {
-    use core::u16;
-    const DEFAULT_BLOCKING_ADDRESS: SevenBitAddress = 4;
-    const MINIMUM_DELAY: u64 = 1;
-
     use super::*;
-    use alloc::vec::Vec;
+    use crate::MAX_ARGS;
     use assert_matches::assert_matches;
-    use bytes::Buf;
     use embedded_hal::i2c::{ErrorKind, NoAcknowledgeSource};
     use embedded_hal_mock::eh1::{
-        delay::NoopDelay,
-        i2c::{Mock, Transaction},
+        delay::{CheckedDelay, Transaction as DelayTransaction},
+        i2c::{Mock as I2cMock, Transaction},
     };
+    use std::{vec, vec::Vec};
 
-    #[derive(Debug, Default)]
-    pub struct TestDriver<I2C, D>
-    where
-        I2C: embedded_hal::i2c::I2c<SevenBitAddress>,
-    {
+    const ADDRESS: SevenBitAddress = 0x44;
+
+    struct TestDriver<I2C, D> {
         i2c: I2C,
         address: SevenBitAddress,
         delay: D,
@@ -263,13 +203,17 @@ mod tests {
 
     #[derive(Debug, Clone, Copy)]
     enum Command {
-        CommandOne,
+        /// A command with a 1 ms execution time.
+        Short,
+        /// A command longer than u32::MAX nanoseconds (e.g. SCD4x self-test).
+        Long,
     }
 
     impl From<Command> for u16 {
         fn from(value: Command) -> Self {
             match value {
-                Command::CommandOne => 0x44,
+                Command::Short => 0x3615,
+                Command::Long => 0x3639,
             }
         }
     }
@@ -277,282 +221,209 @@ mod tests {
     impl From<Command> for Duration {
         fn from(value: Command) -> Self {
             match value {
-                Command::CommandOne => Duration::from_millis(MINIMUM_DELAY),
+                Command::Short => Duration::from_millis(1),
+                Command::Long => Duration::from_secs(10),
             }
         }
     }
 
-    fn create_i2c<T: FnOnce(TestDriver<&mut Mock, NoopDelay>)>(
-        expectations: &[Transaction],
+    type Driver<'a> = TestDriver<&'a mut I2cMock, &'a mut CheckedDelay>;
+
+    /// Run `action` against a driver backed by mocks that verify the bus
+    /// traffic and every delay.
+    fn run<T: FnOnce(Driver)>(
+        i2c_expectations: &[Transaction],
+        delay_expectations: &[DelayTransaction],
         action: T,
     ) {
-        let mut i2c_mock = embedded_hal_mock::eh1::i2c::Mock::new(expectations);
-        let test_driver = create_device(&mut i2c_mock);
-        action(test_driver);
-        i2c_mock.done();
+        let mut i2c = I2cMock::new(i2c_expectations);
+        let mut delay = CheckedDelay::new(delay_expectations);
+        action(TestDriver {
+            i2c: &mut i2c,
+            address: ADDRESS,
+            delay: &mut delay,
+        });
+        i2c.done();
+        delay.done();
     }
 
-    fn create_device(i2c: &mut Mock) -> TestDriver<&mut Mock, NoopDelay> {
-        TestDriver {
-            i2c,
-            address: DEFAULT_BLOCKING_ADDRESS,
-            delay: NoopDelay,
-        }
+    fn word(value: u16) -> Vec<u8> {
+        let bytes = value.to_be_bytes();
+        vec![bytes[0], bytes[1], sensirion_i2c::crc8::calculate(&bytes)]
+    }
+
+    fn command_bytes(command: Command, args: &[u16]) -> Vec<u8> {
+        let mut bytes = u16::from(command).to_be_bytes().to_vec();
+        args.iter().for_each(|&arg| bytes.extend(word(arg)));
+        bytes
+    }
+
+    fn one_ms() -> DelayTransaction {
+        DelayTransaction::delay_ms(1)
     }
 
     #[test]
     fn test_read_command_success() {
-        let mut response = BytesMut::with_capacity(3);
-        response.put_u16(0x22);
-        response.put_u8(sensirion_i2c::crc8::calculate(&response[0..2]));
-
-        let expectations = [
-            Transaction::write(
-                DEFAULT_BLOCKING_ADDRESS,
-                u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-            ),
-            Transaction::read(DEFAULT_BLOCKING_ADDRESS, response.to_vec()),
-        ];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
-                assert!(test_driver
-                    .read_command(Command::CommandOne, &mut buffer)
-                    .is_ok());
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &[])),
+                Transaction::read(ADDRESS, word(0x1234)),
+            ],
+            &[one_ms()],
+            |mut driver| {
+                let mut buffer = [0u8; 3];
+                let response = driver.read_command(Command::Short, &mut buffer).unwrap();
+                assert_eq!(response, word(0x1234).as_slice());
             },
         );
     }
 
     #[test]
     fn test_read_command_fail_crc() {
-        let mut response = BytesMut::with_capacity(3);
-        response.put_u16(0x22);
-        response.put_u8(0);
-
-        let expectations = [
-            Transaction::write(
-                DEFAULT_BLOCKING_ADDRESS,
-                u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-            ),
-            Transaction::read(DEFAULT_BLOCKING_ADDRESS, response.to_vec()),
-        ];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &[])),
+                Transaction::read(ADDRESS, vec![0x12, 0x34, 0x00]),
+            ],
+            &[one_ms()],
+            |mut driver| {
+                let mut buffer = [0u8; 3];
                 assert_matches!(
-                    test_driver.read_command(Command::CommandOne, &mut buffer),
+                    driver.read_command(Command::Short, &mut buffer),
                     Err(Error::Crc)
-                )
+                );
             },
         );
     }
 
     #[test]
     fn test_read_command_fail_nack() {
-        let mut response = BytesMut::with_capacity(3);
-        response.put_u16(0x22);
-        response.put_u8(0);
-
-        let expectations = [Transaction::write(
-            DEFAULT_BLOCKING_ADDRESS,
-            u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-        )
-        .with_error(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &[]))
+                    .with_error(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address)),
+            ],
+            // The write failed, so the driver must not wait.
+            &[],
+            |mut driver| {
+                let mut buffer = [0u8; 3];
                 assert_matches!(
-                    test_driver.read_command(Command::CommandOne, &mut buffer),
+                    driver.read_command(Command::Short, &mut buffer),
                     Err(Error::I2c(ErrorKind::NoAcknowledge(
                         NoAcknowledgeSource::Address
                     )))
-                )
+                );
             },
         );
     }
 
     #[test]
     fn test_read_command_with_args_success() {
-        let mut response = BytesMut::with_capacity(3);
-        response.put_u16(0x22);
-        response.put_u8(sensirion_i2c::crc8::calculate(&response[0..2]));
-
-        let mut expected = BytesMut::with_capacity(4);
-        // command
-        expected.put_u16(Command::CommandOne.into());
-        // args
-        expected.put_u16(0x22);
-        expected.put_u8(sensirion_i2c::crc8::calculate(&expected[2..4]));
-
-        let expectations = [
-            Transaction::write(DEFAULT_BLOCKING_ADDRESS, expected.to_vec()),
-            Transaction::read(DEFAULT_BLOCKING_ADDRESS, response.to_vec()),
-        ];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
-                assert!(test_driver
-                    .read_command_with_args(
-                        Command::CommandOne,
-                        Some(
-                            &expected[2..4]
-                                .chunks(2)
-                                .map(|mut c| c.get_u16())
-                                .collect::<Vec<u16>>()
-                        ),
-                        &mut buffer
-                    )
-                    .is_ok());
+        let args = [0x8000, 0x6666];
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &args)),
+                Transaction::read(ADDRESS, [word(0xbeef), word(0x0000)].concat()),
+            ],
+            &[one_ms()],
+            |mut driver| {
+                let mut buffer = [0u8; 6];
+                driver
+                    .read_command_with_args(Command::Short, Some(&args), &mut buffer)
+                    .unwrap();
+                assert_eq!(buffer, [0xbe, 0xef, 0x92, 0x00, 0x00, 0x81]);
             },
         );
     }
 
     #[test]
     fn test_read_command_with_args_fail_crc() {
-        let mut response = BytesMut::with_capacity(3);
-        response.put_u16(0x22);
-        response.put_u8(0);
-
-        let mut expected = BytesMut::with_capacity(4);
-        // command
-        expected.put_u16(Command::CommandOne.into());
-        // args
-        expected.put_u16(0x22);
-        expected.put_u8(sensirion_i2c::crc8::calculate(&expected[2..4]));
-
-        let expectations = [
-            Transaction::write(DEFAULT_BLOCKING_ADDRESS, expected.to_vec()),
-            Transaction::read(DEFAULT_BLOCKING_ADDRESS, response.to_vec()),
-        ];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
+        let args = [0x0022];
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &args)),
+                Transaction::read(ADDRESS, vec![0x00, 0x22, 0x00]),
+            ],
+            &[one_ms()],
+            |mut driver| {
+                let mut buffer = [0u8; 3];
                 assert_matches!(
-                    test_driver.read_command_with_args(
-                        Command::CommandOne,
-                        Some(
-                            &expected[2..4]
-                                .chunks(2)
-                                .map(|mut c| c.get_u16())
-                                .collect::<Vec<u16>>()
-                        ),
-                        &mut buffer
-                    ),
+                    driver.read_command_with_args(Command::Short, Some(&args), &mut buffer),
                     Err(Error::Crc)
-                )
+                );
             },
         );
     }
 
     #[test]
-    fn test_read_command_with_args_fail_nack() {
-        let mut expected = BytesMut::with_capacity(4);
-        // command
-        expected.put_u16(Command::CommandOne.into());
-        // args
-        expected.put_u16(0x22);
-        expected.put_u8(sensirion_i2c::crc8::calculate(&expected[2..4]));
-
-        let expectations = [
-            Transaction::write(DEFAULT_BLOCKING_ADDRESS, expected.to_vec())
-                .with_error(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address)),
-        ];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
-                assert_matches!(
-                    test_driver.read_command_with_args(
-                        Command::CommandOne,
-                        Some(
-                            &expected[2..4]
-                                .chunks(2)
-                                .map(|mut c| c.get_u16())
-                                .collect::<Vec<u16>>()
-                        ),
-                        &mut buffer
-                    ),
-                    Err(Error::I2c(ErrorKind::NoAcknowledge(
-                        NoAcknowledgeSource::Address
-                    )))
-                )
-            },
-        );
+    fn test_read_command_with_too_many_args() {
+        // Nothing reaches the bus and nothing waits.
+        run(&[], &[], |mut driver| {
+            let mut buffer = [0u8; 3];
+            assert_matches!(
+                driver.read_command_with_args(
+                    Command::Short,
+                    Some(&[0; MAX_ARGS + 1]),
+                    &mut buffer
+                ),
+                Err(Error::TooManyArguments)
+            );
+        });
     }
 
     #[test]
     fn test_write_command_success() {
-        let expectations = [Transaction::write(
-            DEFAULT_BLOCKING_ADDRESS,
-            u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-        )];
+        run(
+            &[Transaction::write(
+                ADDRESS,
+                command_bytes(Command::Short, &[]),
+            )],
+            &[one_ms()],
+            |mut driver| driver.write_command(Command::Short).unwrap(),
+        );
+    }
 
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
-                assert!(test_driver.write_command(Command::CommandOne).is_ok());
+    #[test]
+    fn test_write_command_long_duration_does_not_wrap() {
+        // 10 s overflows u32 nanoseconds; it must still wait the full 10 s.
+        run(
+            &[Transaction::write(
+                ADDRESS,
+                command_bytes(Command::Long, &[]),
+            )],
+            &[DelayTransaction::delay_ms(10_000)],
+            |mut driver| driver.write_command(Command::Long).unwrap(),
+        );
+    }
+
+    #[test]
+    fn test_write_command_with_args_success() {
+        let args = [0x0001, 0xbeef];
+        run(
+            &[Transaction::write(
+                ADDRESS,
+                command_bytes(Command::Short, &args),
+            )],
+            &[one_ms()],
+            |mut driver| {
+                driver
+                    .write_command_with_args(Command::Short, Some(&args))
+                    .unwrap()
             },
         );
     }
 
     #[test]
     fn test_write_command_fail_nack() {
-        let expectations = [Transaction::write(
-            DEFAULT_BLOCKING_ADDRESS,
-            u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-        )
-        .with_error(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &[]))
+                    .with_error(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address)),
+            ],
+            &[],
+            |mut driver| {
                 assert_matches!(
-                    test_driver.write_command(Command::CommandOne),
+                    driver.write_command(Command::Short),
                     Err(Error::I2c(ErrorKind::NoAcknowledge(
                         NoAcknowledgeSource::Address
                     )))
@@ -563,22 +434,15 @@ mod tests {
 
     #[test]
     fn test_write_command_fail_other() {
-        let expectations = [Transaction::write(
-            DEFAULT_BLOCKING_ADDRESS,
-            u16::from(Command::CommandOne).to_be_bytes().to_vec(),
-        )
-        .with_error(ErrorKind::Other)];
-
-        create_i2c(
-            &expectations,
-            |mut test_driver: TestDriver<
-                &mut embedded_hal_mock::common::Generic<Transaction>,
-                NoopDelay,
-            >| {
-                let mut buffer = BytesMut::with_capacity(3);
-                buffer.resize(3, 0);
+        run(
+            &[
+                Transaction::write(ADDRESS, command_bytes(Command::Short, &[]))
+                    .with_error(ErrorKind::Other),
+            ],
+            &[],
+            |mut driver| {
                 assert_matches!(
-                    test_driver.write_command(Command::CommandOne),
+                    driver.write_command(Command::Short),
                     Err(Error::I2c(ErrorKind::Other))
                 );
             },
