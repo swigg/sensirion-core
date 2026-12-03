@@ -40,7 +40,9 @@
   not build for a downstream on an older compiler. CI checks the declared
   MSRV from now on.
 - The published docs now cover the `embedded-hal-async` half of the API;
-  docs.rs previously built default features only.
+  docs.rs previously built default features only. Both modules gained
+  documentation of their own, and `asynchronous` a worked example, so the
+  README's blocking driver is no longer the only one.
 
 ## 0.1.0 - 2026-12-03
 

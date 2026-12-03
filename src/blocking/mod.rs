@@ -1,3 +1,10 @@
+//! Blocking command/response plumbing.
+//!
+//! Implement [`SensirionI2c`]'s three getters and its provided methods handle
+//! command encoding, CRC validation and the post-command wait. See the
+//! crate-level documentation for a worked example, or
+//! [`crate::asynchronous`] for the `embedded-hal-async` equivalent.
+
 use embedded_hal::i2c::SevenBitAddress;
 
 use crate::{encode_command, wait_micros, Error, SensirionCommand, MAX_WRITE_LEN};

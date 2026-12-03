@@ -1,3 +1,89 @@
+//! Asynchronous command/response plumbing, available with the
+//! `embedded-hal-async` feature.
+//!
+//! The mirror of [`crate::blocking`]: implement [`SensirionI2c`]'s three
+//! getters and its provided methods handle command encoding, CRC validation
+//! and the post-command wait.
+//!
+//! ```rust,no_run
+//! use core::time::Duration;
+//! use embedded_hal_async::i2c::SevenBitAddress;
+//! use sensirion_core::{asynchronous::SensirionI2c, Error, SensirionCommand};
+//!
+//! pub struct MyDevice<I2C, D> {
+//!     i2c: I2C,
+//!     address: SevenBitAddress,
+//!     delay: D,
+//! }
+//!
+//! impl<I2C, D> SensirionI2c<I2C, D> for MyDevice<I2C, D>
+//! where
+//!     I2C: embedded_hal_async::i2c::I2c,
+//!     D: embedded_hal_async::delay::DelayNs,
+//! {
+//!     fn i2c(&mut self) -> &mut I2C {
+//!         &mut self.i2c
+//!     }
+//!
+//!     fn address(&self) -> SevenBitAddress {
+//!         self.address
+//!     }
+//!
+//!     fn delay(&mut self) -> &mut D {
+//!         &mut self.delay
+//!     }
+//! }
+//!
+//! #[derive(Debug, Clone, Copy)]
+//! enum Command {
+//!     SetTemperatureOffset,
+//!     ReadMeasurement,
+//! }
+//!
+//! impl SensirionCommand for Command {
+//!     fn code(&self) -> u16 {
+//!         match self {
+//!             Command::SetTemperatureOffset => 0x241d,
+//!             Command::ReadMeasurement => 0xec05,
+//!         }
+//!     }
+//!
+//!     fn execution_time(&self) -> Duration {
+//!         match self {
+//!             Command::SetTemperatureOffset => Duration::from_millis(1),
+//!             Command::ReadMeasurement => Duration::from_millis(1),
+//!         }
+//!     }
+//! }
+//!
+//! impl<I2C, D> MyDevice<I2C, D>
+//! where
+//!     I2C: embedded_hal_async::i2c::I2c,
+//!     D: embedded_hal_async::delay::DelayNs,
+//! {
+//!     /// Sends one 16-bit argument, which the trait encodes with its CRC.
+//!     pub async fn set_temperature_offset(
+//!         &mut self,
+//!         ticks: u16,
+//!     ) -> Result<(), Error<I2C::Error>> {
+//!         self.write_command_with_args(Command::SetTemperatureOffset, &[ticks])
+//!             .await
+//!     }
+//!
+//!     /// Reads three words, each followed by a CRC the trait validates.
+//!     pub async fn measurement(&mut self) -> Result<[u16; 3], Error<I2C::Error>> {
+//!         let mut buffer = [0u8; 9];
+//!         self.read_command(Command::ReadMeasurement, &mut buffer)
+//!             .await?;
+//!         Ok([
+//!             u16::from_be_bytes([buffer[0], buffer[1]]),
+//!             u16::from_be_bytes([buffer[3], buffer[4]]),
+//!             u16::from_be_bytes([buffer[6], buffer[7]]),
+//!         ])
+//!     }
+//! }
+//! ```
+
 use embedded_hal_async::i2c::SevenBitAddress;
 
 use crate::{encode_command, wait_micros, Error, SensirionCommand, MAX_WRITE_LEN};
