@@ -83,3 +83,8 @@ where
     }
 }
 ```
+
+<!-- Rustdoc resolves `[`MAX_ARGS`]` as an intra-doc link, but GitHub and the
+crates.io landing page render bare brackets, so point them at docs.rs. -->
+
+[`MAX_ARGS`]: https://docs.rs/sensirion-core/latest/sensirion_core/constant.MAX_ARGS.html

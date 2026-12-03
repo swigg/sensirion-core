@@ -48,3 +48,26 @@ jobs:
 
       - name: Build for no_std target
         run: cargo build --locked --target thumbv7em-none-eabihf --all-features
+
+  msrv:
+    name: MSRV (1.85)
+    runs-on: ubuntu-latest
+    # rust-toolchain.toml pins `stable`, which would otherwise override the
+    # toolchain installed below; RUSTUP_TOOLCHAIN takes precedence over the file.
+    env:
+      RUSTUP_TOOLCHAIN: "1.85.0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85.0"
+
+      # Keep `rust-version` honest. 1.85 is set by the async tests' `async`
+      # closures and `AsyncFnOnce`; the library itself would build on 1.81,
+      # but those are a pre-expansion feature gate, so `#[cfg(test)]` does not
+      # hide them from a downstream build.
+      - name: Check at the declared MSRV
+        run: cargo check --locked --workspace --all-targets --all-features

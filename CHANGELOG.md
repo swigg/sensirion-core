@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.0 - 2026-12-03
 
 ### Breaking
 
@@ -23,7 +23,17 @@
 - `SensirionI2c::address` takes `&self` instead of `&mut self`. Update the
   signature in each implementation; the body is unchanged.
 
-## 0.1.0
+### Other
+
+- `rust-version` now declares 1.85, which is what the crate has always
+  required: the async tests use `async` closures and `AsyncFnOnce`, and those
+  are gated before `#[cfg(test)]` is stripped, so 0.1.0's claim of 1.81 would
+  not build for a downstream on an older compiler. CI checks the declared
+  MSRV from now on.
+- The published docs now cover the `embedded-hal-async` half of the API;
+  docs.rs previously built default features only.
+
+## 0.1.0 - 2026-12-03
 
 First tagged release.
 
