@@ -53,10 +53,10 @@ where
         command: T,
         buffer: &'a mut [u8],
     ) -> impl core::future::Future<Output = Result<&'a mut [u8], Error<I2C::Error>>> + 'a {
-        async move { self.read_command_with_args(command, None, buffer).await }
+        async move { self.read_command_with_args(command, &[], buffer).await }
     }
 
-    /// Reads data from the sensor using a specified command and optional arguments.
+    /// Reads data from the sensor using a specified command and arguments.
     ///
     /// Sends the command and arguments, waits for the command's execution
     /// time, then reads the response into `buffer` and validates every word's CRC.
@@ -64,7 +64,8 @@ where
     /// # Arguments
     ///
     /// * `command` - The command to send to the sensor.
-    /// * `args` - Optional arguments to send with the command (at most [`MAX_ARGS`](crate::MAX_ARGS)).
+    /// * `args` - Arguments to send with the command, empty for none (at most
+    ///   [`MAX_ARGS`](crate::MAX_ARGS)).
     /// * `buffer` - Receives the response, including CRC bytes (a multiple of 3 bytes).
     ///
     /// # Returns
@@ -73,12 +74,12 @@ where
     fn read_command_with_args<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
-        args: Option<&'a [u16]>,
+        args: &'a [u16],
         buffer: &'a mut [u8],
     ) -> impl core::future::Future<Output = Result<&'a mut [u8], Error<I2C::Error>>> + 'a {
         async move {
             let address = self.address();
-            write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
+            write_raw(self.i2c(), address, command, args).await?;
             self.delay()
                 .delay_us(wait_micros(command.execution_time()))
                 .await;
@@ -114,17 +115,18 @@ where
         &'a mut self,
         command: T,
     ) -> impl core::future::Future<Output = Result<(), Error<I2C::Error>>> + 'a {
-        async move { self.write_command_with_args(command, None).await }
+        async move { self.write_command_with_args(command, &[]).await }
     }
 
-    /// Writes a command with optional arguments to the sensor.
+    /// Writes a command with arguments to the sensor.
     ///
     /// Sends the command and arguments, then waits for the command's execution time.
     ///
     /// # Arguments
     ///
     /// * `command` - The command to send to the sensor.
-    /// * `args` - Optional arguments to send with the command (at most [`MAX_ARGS`](crate::MAX_ARGS)).
+    /// * `args` - Arguments to send with the command, empty for none (at most
+    ///   [`MAX_ARGS`](crate::MAX_ARGS)).
     ///
     /// # Returns
     ///
@@ -132,11 +134,11 @@ where
     fn write_command_with_args<'a, T: SensirionCommand + 'a>(
         &'a mut self,
         command: T,
-        args: Option<&'a [u16]>,
+        args: &'a [u16],
     ) -> impl core::future::Future<Output = Result<(), Error<I2C::Error>>> + 'a {
         async move {
             let address = self.address();
-            write_raw(self.i2c(), address, command, args.unwrap_or(&[])).await?;
+            write_raw(self.i2c(), address, command, args).await?;
             self.delay()
                 .delay_us(wait_micros(command.execution_time()))
                 .await;
@@ -339,7 +341,7 @@ mod tests {
             async |mut driver| {
                 let mut buffer = [0u8; 6];
                 driver
-                    .read_command_with_args(Command::Short, Some(&args), &mut buffer)
+                    .read_command_with_args(Command::Short, &args, &mut buffer)
                     .await
                     .unwrap();
                 assert_eq!(buffer, [0xbe, 0xef, 0x92, 0x00, 0x00, 0x81]);
@@ -360,7 +362,7 @@ mod tests {
                 let mut buffer = [0u8; 3];
                 assert_matches!(
                     driver
-                        .read_command_with_args(Command::Short, Some(&args), &mut buffer)
+                        .read_command_with_args(Command::Short, &args, &mut buffer)
                         .await,
                     Err(Error::Crc)
                 );
@@ -375,7 +377,7 @@ mod tests {
             let mut buffer = [0u8; 3];
             assert_matches!(
                 driver
-                    .read_command_with_args(Command::Short, Some(&[0; MAX_ARGS + 1]), &mut buffer)
+                    .read_command_with_args(Command::Short, &[0; MAX_ARGS + 1], &mut buffer)
                     .await,
                 Err(Error::TooManyArguments)
             );
@@ -418,7 +420,7 @@ mod tests {
             &[one_ms()],
             async |mut driver| {
                 driver
-                    .write_command_with_args(Command::Short, Some(&args))
+                    .write_command_with_args(Command::Short, &args)
                     .await
                     .unwrap()
             },

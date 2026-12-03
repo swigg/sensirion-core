@@ -23,6 +23,15 @@
 - `SensirionI2c::address` takes `&self` instead of `&mut self`. Update the
   signature in each implementation; the body is unchanged.
 
+- `read_command_with_args`/`write_command_with_args` take `args: &[u16]`
+  instead of `Option<&[u16]>`, since an empty slice already means "no
+  arguments". Drop the wrapper at the call site: `Some(&args)` becomes
+  `&args`.
+
+- `Error<E>` no longer requires `E: embedded_hal::i2c::Error` on the type
+  itself, only on the impls that need it. This is a relaxation, so existing
+  code keeps compiling; signatures naming `Error<_>` can now drop the bound.
+
 ### Other
 
 - `rust-version` now declares 1.85, which is what the crate has always

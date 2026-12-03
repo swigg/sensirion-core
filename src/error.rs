@@ -1,12 +1,14 @@
 use core::fmt;
 
 /// Errors produced when communicating with a Sensirion sensor.
+///
+/// `E` is the underlying bus error type. The definition is deliberately
+/// unbounded so downstream signatures naming `Error<_>` do not have to repeat
+/// an `E: embedded_hal::i2c::Error` bound; the impls below require it where
+/// they actually need [`kind`](embedded_hal::i2c::Error::kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Error<E>
-where
-    E: embedded_hal::i2c::Error,
-{
+pub enum Error<E> {
     /// Error occurring on the I²C bus.
     I2c(E),
 
