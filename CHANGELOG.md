@@ -64,6 +64,8 @@
   docs.rs previously built default features only. Both modules gained
   documentation of their own, and `asynchronous` a worked example, so the
   README's blocking driver is no longer the only one.
+- Release tooling: a `cargo-deny` policy in `deny.toml` checked by CI, and a
+  release checklist in `RELEASING.md` covering the core-before-drivers order.
 
 ## 0.1.0 - 2026-12-03
 
