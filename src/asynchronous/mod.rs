@@ -1,3 +1,12 @@
+// The provided methods are `async fn`, which means a caller cannot add a
+// `Send` bound to the returned futures. That is the same trade
+// `embedded-hal-async` makes for its own traits (it sets this allow at the
+// crate root), and for the same reason: embedded executors are
+// single-threaded. The alternative, hand-written `-> impl Future + 'a`,
+// would let a `Send` bound be declared but not relaxed, and would make these
+// signatures diverge from `crate::blocking` for no benefit here.
+#![allow(async_fn_in_trait)]
+
 //! Asynchronous command/response plumbing, available with the
 //! `embedded-hal-async` feature.
 //!
@@ -133,13 +142,14 @@ where
     ///
     /// # Returns
     ///
-    /// A result containing the filled buffer or an error.
-    fn read_command<'a, T: SensirionCommand + 'a>(
-        &'a mut self,
+    /// A result indicating success, with the response left in `buffer`,
+    /// or an error.
+    async fn read_command<T: SensirionCommand>(
+        &mut self,
         command: T,
-        buffer: &'a mut [u8],
-    ) -> impl core::future::Future<Output = Result<&'a mut [u8], Error<I2C::Error>>> + 'a {
-        async move { self.read_command_with_args(command, &[], buffer).await }
+        buffer: &mut [u8],
+    ) -> Result<(), Error<I2C::Error>> {
+        self.read_command_with_args(command, &[], buffer).await
     }
 
     /// Reads data from the sensor using a specified command and arguments.
@@ -156,34 +166,33 @@ where
     ///
     /// # Returns
     ///
-    /// A result containing the filled buffer or an error.
-    fn read_command_with_args<'a, T: SensirionCommand + 'a>(
-        &'a mut self,
+    /// A result indicating success, with the response left in `buffer`,
+    /// or an error.
+    async fn read_command_with_args<T: SensirionCommand>(
+        &mut self,
         command: T,
-        args: &'a [u16],
-        buffer: &'a mut [u8],
-    ) -> impl core::future::Future<Output = Result<&'a mut [u8], Error<I2C::Error>>> + 'a {
-        async move {
-            let address = self.address();
-            write_raw(self.i2c(), address, command, args).await?;
-            self.delay()
-                .delay_us(wait_micros(command.execution_time()))
-                .await;
+        args: &[u16],
+        buffer: &mut [u8],
+    ) -> Result<(), Error<I2C::Error>> {
+        let address = self.address();
+        write_raw(self.i2c(), address, command, args).await?;
+        self.delay()
+            .delay_us(wait_micros(command.execution_time()))
+            .await;
 
-            sensirion_i2c::i2c_async::read_words_with_crc(self.i2c(), address, buffer)
-                .await
-                .map_err(Error::from)?;
+        sensirion_i2c::i2c_async::read_words_with_crc(self.i2c(), address, buffer)
+            .await
+            .map_err(Error::from)?;
 
-            #[cfg(feature = "log")]
-            log::trace!(
-                "Read from bus {{address: {:#04x}, command: {:?}, response: {:02x?}}}",
-                address,
-                command,
-                &buffer[..],
-            );
+        #[cfg(feature = "log")]
+        log::trace!(
+            "Read from bus {{address: {:#04x}, command: {:?}, response: {:02x?}}}",
+            address,
+            command,
+            &buffer[..],
+        );
 
-            Ok(buffer)
-        }
+        Ok(())
     }
 
     /// Writes a command to the sensor.
@@ -197,11 +206,11 @@ where
     /// # Returns
     ///
     /// A result indicating success or an error if the write operation failed.
-    fn write_command<'a, T: SensirionCommand + 'a>(
-        &'a mut self,
+    async fn write_command<T: SensirionCommand>(
+        &mut self,
         command: T,
-    ) -> impl core::future::Future<Output = Result<(), Error<I2C::Error>>> + 'a {
-        async move { self.write_command_with_args(command, &[]).await }
+    ) -> Result<(), Error<I2C::Error>> {
+        self.write_command_with_args(command, &[]).await
     }
 
     /// Writes a command with arguments to the sensor.
@@ -217,19 +226,17 @@ where
     /// # Returns
     ///
     /// A result indicating success or an error if the write operation failed.
-    fn write_command_with_args<'a, T: SensirionCommand + 'a>(
-        &'a mut self,
+    async fn write_command_with_args<T: SensirionCommand>(
+        &mut self,
         command: T,
-        args: &'a [u16],
-    ) -> impl core::future::Future<Output = Result<(), Error<I2C::Error>>> + 'a {
-        async move {
-            let address = self.address();
-            write_raw(self.i2c(), address, command, args).await?;
-            self.delay()
-                .delay_us(wait_micros(command.execution_time()))
-                .await;
-            Ok(())
-        }
+        args: &[u16],
+    ) -> Result<(), Error<I2C::Error>> {
+        let address = self.address();
+        write_raw(self.i2c(), address, command, args).await?;
+        self.delay()
+            .delay_us(wait_micros(command.execution_time()))
+            .await;
+        Ok(())
     }
 }
 
@@ -367,11 +374,11 @@ mod tests {
             &[one_ms()],
             async |mut driver| {
                 let mut buffer = [0u8; 3];
-                let response = driver
+                driver
                     .read_command(Command::Short, &mut buffer)
                     .await
                     .unwrap();
-                assert_eq!(response, word(0x1234).as_slice());
+                assert_eq!(&buffer[..], word(0x1234).as_slice());
             },
         );
     }

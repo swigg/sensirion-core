@@ -54,12 +54,13 @@ where
     ///
     /// # Returns
     ///
-    /// A result containing the filled buffer or an error.
-    fn read_command<'a, T: SensirionCommand>(
+    /// A result indicating success, with the response left in `buffer`,
+    /// or an error.
+    fn read_command<T: SensirionCommand>(
         &mut self,
         command: T,
-        buffer: &'a mut [u8],
-    ) -> Result<&'a mut [u8], Error<I2C::Error>> {
+        buffer: &mut [u8],
+    ) -> Result<(), Error<I2C::Error>> {
         self.read_command_with_args(command, &[], buffer)
     }
 
@@ -77,13 +78,14 @@ where
     ///
     /// # Returns
     ///
-    /// A result containing the filled buffer or an error.
-    fn read_command_with_args<'a, T: SensirionCommand>(
+    /// A result indicating success, with the response left in `buffer`,
+    /// or an error.
+    fn read_command_with_args<T: SensirionCommand>(
         &mut self,
         command: T,
         args: &[u16],
-        buffer: &'a mut [u8],
-    ) -> Result<&'a mut [u8], Error<I2C::Error>> {
+        buffer: &mut [u8],
+    ) -> Result<(), Error<I2C::Error>> {
         let address = self.address();
         write_raw(self.i2c(), address, command, args)?;
         self.delay().delay_us(wait_micros(command.execution_time()));
@@ -99,7 +101,7 @@ where
             &buffer[..],
         );
 
-        Ok(buffer)
+        Ok(())
     }
 
     /// Writes a command to the sensor.
@@ -275,8 +277,8 @@ mod tests {
             &[one_ms()],
             |mut driver| {
                 let mut buffer = [0u8; 3];
-                let response = driver.read_command(Command::Short, &mut buffer).unwrap();
-                assert_eq!(response, word(0x1234).as_slice());
+                driver.read_command(Command::Short, &mut buffer).unwrap();
+                assert_eq!(&buffer[..], word(0x1234).as_slice());
             },
         );
     }

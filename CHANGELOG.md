@@ -28,6 +28,18 @@
   arguments". Drop the wrapper at the call site: `Some(&args)` becomes
   `&args`.
 
+- `read_command`/`read_command_with_args` return `Result<(), Error<_>>`
+  instead of `Result<&mut [u8], Error<_>>`. The response was always written
+  into the caller's own `buffer`, so the returned slice carried no new
+  information while tying its lifetime to the result. Read from `buffer`
+  after the call; `self.read_command(cmd, &mut buffer)?;` is unchanged.
+
+- The `asynchronous` trait methods are declared as `async fn` rather than
+  `fn(..) -> impl Future + 'a`. Callers are unaffected — `.await` is
+  identical — and the signatures now match `blocking` and the `async fn`
+  style of `embedded-hal-async` itself. Only an implementation that
+  overrode a provided method needs updating.
+
 - `Error<E>` no longer requires `E: embedded_hal::i2c::Error` on the type
   itself, only on the impls that need it. This is a relaxation, so existing
   code keeps compiling; signatures naming `Error<_>` can now drop the bound.
