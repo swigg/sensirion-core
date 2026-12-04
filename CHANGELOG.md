@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.0 - 2026-12-03
 
 ### Breaking
 
@@ -23,7 +23,28 @@
 - `SensirionI2c::address` takes `&self` instead of `&mut self`. Update the
   signature in each implementation; the body is unchanged.
 
-## 0.1.0
+- `read_command_with_args`/`write_command_with_args` take `args: &[u16]`
+  instead of `Option<&[u16]>`, since an empty slice already means "no
+  arguments". Drop the wrapper at the call site: `Some(&args)` becomes
+  `&args`.
+
+- `Error<E>` no longer requires `E: embedded_hal::i2c::Error` on the type
+  itself, only on the impls that need it. This is a relaxation, so existing
+  code keeps compiling; signatures naming `Error<_>` can now drop the bound.
+
+### Other
+
+- `rust-version` now declares 1.85, which is what the crate has always
+  required: the async tests use `async` closures and `AsyncFnOnce`, and those
+  are gated before `#[cfg(test)]` is stripped, so 0.1.0's claim of 1.81 would
+  not build for a downstream on an older compiler. CI checks the declared
+  MSRV from now on.
+- The published docs now cover the `embedded-hal-async` half of the API;
+  docs.rs previously built default features only. Both modules gained
+  documentation of their own, and `asynchronous` a worked example, so the
+  README's blocking driver is no longer the only one.
+
+## 0.1.0 - 2026-12-03
 
 First tagged release.
 
