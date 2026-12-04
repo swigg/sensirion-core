@@ -16,7 +16,7 @@
 //!
 //! ```rust,no_run
 //! use core::time::Duration;
-//! use embedded_hal_async::i2c::SevenBitAddress;
+//! use embedded_hal_async::i2c::{Operation, SevenBitAddress};
 //! use sensirion_core::{asynchronous::SensirionI2c, Error, SensirionCommand};
 //!
 //! pub struct MyDevice<I2C, D> {
@@ -93,7 +93,7 @@
 //! }
 //! ```
 
-use embedded_hal_async::i2c::SevenBitAddress;
+use embedded_hal_async::i2c::{Operation, SevenBitAddress};
 
 use crate::{encode_command, wait_micros, Error, SensirionCommand, MAX_WRITE_LEN};
 
@@ -187,6 +187,55 @@ where
         #[cfg(feature = "log")]
         log::trace!(
             "Read from bus {{address: {:#04x}, command: {:?}, response: {:02x?}}}",
+            address,
+            command,
+            &buffer[..],
+        );
+
+        Ok(())
+    }
+
+    /// Reads data from the sensor using a command that answers under clock
+    /// stretching.
+    ///
+    /// Unlike [`read_command`](Self::read_command), the command and the
+    /// read-out are one I2C transaction and nothing waits for the execution
+    /// time: the sensor holds SCL low until the result is ready. The bus
+    /// controller must support clock stretching, and `command` must be the
+    /// variant whose code enables it — which code that is, is the driver's
+    /// business.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command to send to the sensor. Its
+    ///   [`execution_time`](SensirionCommand::execution_time) is unused.
+    /// * `buffer` - Receives the response, including CRC bytes (a multiple of 3 bytes).
+    ///
+    /// # Returns
+    ///
+    /// A result indicating success, with the response left in `buffer`,
+    /// or an error.
+    async fn read_command_clock_stretching<T: SensirionCommand>(
+        &mut self,
+        command: T,
+        buffer: &mut [u8],
+    ) -> Result<(), Error<I2C::Error>> {
+        let address = self.address();
+        let code = command.code().to_be_bytes();
+
+        self.i2c()
+            .transaction(
+                address,
+                &mut [Operation::Write(&code), Operation::Read(buffer)],
+            )
+            .await
+            .map_err(Error::I2c)?;
+
+        sensirion_i2c::crc8::validate(buffer).map_err(|_| Error::Crc)?;
+
+        #[cfg(feature = "log")]
+        log::trace!(
+            "Read from bus under clock stretching {{address: {:#04x}, command: {:?}, response: {:02x?}}}",
             address,
             command,
             &buffer[..],
@@ -476,6 +525,56 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn test_read_command_clock_stretching_success() {
+        run(
+            &[
+                Transaction::transaction_start(ADDRESS),
+                Transaction::write(ADDRESS, Command::Short.code().to_be_bytes().to_vec()),
+                Transaction::read(ADDRESS, word(0x1234)),
+                Transaction::transaction_end(ADDRESS),
+            ],
+            // The sensor holds SCL until the result is ready, so nothing waits.
+            &[],
+            async |mut driver| {
+                let mut buffer = [0u8; 3];
+                driver
+                    .read_command_clock_stretching(Command::Short, &mut buffer)
+                    .await
+                    .unwrap();
+                assert_eq!(&buffer[..], word(0x1234).as_slice());
+            },
+        );
+    }
+
+    #[test]
+    fn test_read_command_clock_stretching_fail_crc() {
+        run(
+            &[
+                Transaction::transaction_start(ADDRESS),
+                Transaction::write(ADDRESS, Command::Short.code().to_be_bytes().to_vec()),
+                Transaction::read(ADDRESS, vec![0x12, 0x34, 0x00]),
+                Transaction::transaction_end(ADDRESS),
+            ],
+            &[],
+            async |mut driver| {
+                let mut buffer = [0u8; 3];
+                assert_matches!(
+                    driver
+                        .read_command_clock_stretching(Command::Short, &mut buffer)
+                        .await,
+                    Err(Error::Crc)
+                );
+            },
+        );
+    }
+
+    // There is no clock-stretching equivalent of
+    // `test_read_command_fail_nack`: embedded-hal-mock's `transaction`
+    // unwraps the error of each inner operation rather than returning it, so
+    // a bus failure inside a transaction panics the mock instead of reaching
+    // the caller. The `Error::I2c` mapping is the same one `write_raw` uses.
 
     #[test]
     fn test_write_command_success() {

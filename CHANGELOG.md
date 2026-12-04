@@ -44,6 +44,15 @@
   itself, only on the impls that need it. This is a relaxation, so existing
   code keeps compiling; signatures naming `Error<_>` can now drop the bound.
 
+### Added
+
+- `read_command_clock_stretching` on both the `blocking` and `asynchronous`
+  traits, for sensors that answer under clock stretching: the command and the
+  read-out go out as one I2C transaction and nothing waits for the execution
+  time, because the sensor holds SCL until the result is ready. The response's
+  CRC is validated as for `read_command`. The SHT3x/STS3x/SHT85 and SHTC3
+  families all offer clock-stretching variants of their measurement commands.
+
 ### Other
 
 - `rust-version` now declares 1.85, which is what the crate has always
