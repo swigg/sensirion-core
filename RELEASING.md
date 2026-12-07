@@ -8,15 +8,16 @@ The three crates are one family and must go out in dependency order:
 2. `sensirion-sht3x` and `sensirion-sgp4x` (independent of each other)
 
 This crate goes first and has no dependency on the others, so nothing blocks
-it. Both drivers depend on core as `{ version = "0.2.0", git = ... }`: their
-local builds use the git revision, but `cargo publish` rewrites the
-dependency to the plain registry requirement, so neither can be published
-until the matching core version is on crates.io. That is cargo's enforcement
-of the ordering, not a convention to remember.
+it. Both drivers depend on the published `sensirion-core`, so a release here
+has to reach crates.io before the driver releases that need it.
 
-After releasing, the drivers should drop the `git` and `rev` keys and keep
-only `version`, so their repos build against the registry like any downstream
-would.
+While a version here is unreleased, the drivers depend on it as
+`{ version = "0.3.0", git = "...", rev = "..." }`. Their local builds use the
+git revision, but `cargo publish` emits only the `version`, so cargo refuses a
+driver release until the matching core version is published — the ordering is
+enforced rather than remembered. Once it is published, each driver drops the
+`git` and `rev` keys and keeps only `version`, so its repo builds against the
+registry like any downstream would.
 
 ## Steps
 
@@ -46,8 +47,9 @@ would.
    the same workflow file, and both publishing would race for an upload that
    can only happen once. Pushing the tag to Gitea as well is harmless.
 
-6. Once this crate is on crates.io, update each driver's core dependency and
-   release them.
+6. Once this crate is on crates.io, point each driver at the published
+   version — dropping the `git` and `rev` keys, and the `allow-git` entry in
+   its `deny.toml` if nothing else needs it — then release them.
 
 ## Notes
 
